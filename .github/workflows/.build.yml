@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -22,7 +23,7 @@ jobs:
           apt-get update
           apt-get install -y curl unzip zip
 
-      - name: Install Android command-line tools and SDK packages
+      - name: Install Android command-line tools
         shell: bash
         run: |
           set -euo pipefail
@@ -41,29 +42,26 @@ jobs:
 
           rm -rf "$TOOLS_DIR/latest"
           mkdir -p "$TOOLS_DIR/latest"
+
           cp -a "$TEMP_DIR/cmdline-tools/." "$TOOLS_DIR/latest/"
 
           export ANDROID_SDK_ROOT="$SDK_DIR"
           export ANDROID_HOME="$SDK_DIR"
 
           SDKMANAGER="$TOOLS_DIR/latest/bin/sdkmanager"
+
           chmod +x "$SDKMANAGER"
 
-          # Accept licenses. 'yes' may finish with SIGPIPE after sdkmanager exits,
-          # so pipefail is disabled only for this one pipeline.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses
           set -o pipefail
 
-          # Install the SDK packages required by buildozer.spec.
           "$SDKMANAGER" --sdk_root="$SDK_DIR" \
             "platform-tools" \
             "platforms;android-33" \
             "build-tools;34.0.0"
 
-          # Compatibility path: this Buildozer version looks for the old
-          # tools/bin/sdkmanager location, while Google ships it in
-          # cmdline-tools/latest/bin.
+          # Compatibilidad con la ruta que busca Buildozer.
           rm -rf "$SDK_DIR/tools"
           ln -s "$TOOLS_DIR/latest" "$SDK_DIR/tools"
 
@@ -83,6 +81,7 @@ jobs:
           ANDROID_HOME: /github/home/.buildozer/android/platform/android-sdk
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
+          rm -rf .buildozer
           buildozer -v android debug
 
       - name: Upload APK
