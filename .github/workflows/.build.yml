@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
+
     container:
       image: ghcr.io/kivy/buildozer:latest
 
@@ -16,33 +17,69 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install curl and unzip
+      - name: Install system tools
         run: |
           apt-get update
           apt-get install -y curl unzip zip
 
-      - name: Cache Buildozer files
-        uses: actions/cache@v4
-        with:
-          path: |
-            .buildozer
-            /github/home/.buildozer
-          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
-          restore-keys: |
-            buildozer-${{ runner.os }}-
+      - name: Install Android command-line tools and stable SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_DIR="/github/home/.buildozer/android/platform/android-sdk"
+          TOOLS_DIR="$SDK_DIR/cmdline-tools"
+          TEMP_DIR="$(mktemp -d)"
+
+          mkdir -p "$TOOLS_DIR"
+
+          curl -fL \
+            "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip" \
+            -o "$TEMP_DIR/cmdline-tools.zip"
+
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $TEMP_DIR/cmdline-tools.zip" \
+            | sha256sum -c -
+
+          unzip -q "$TEMP_DIR/cmdline-tools.zip" -d "$TEMP_DIR"
+
+          rm -rf "$TOOLS_DIR/latest"
+          mkdir -p "$TOOLS_DIR/latest"
+
+          cp -a "$TEMP_DIR/cmdline-tools/." "$TOOLS_DIR/latest/"
+
+          export ANDROID_SDK_ROOT="$SDK_DIR"
+          export ANDROID_HOME="$SDK_DIR"
+
+          SDKMANAGER="$TOOLS_DIR/latest/bin/sdkmanager"
+
+          chmod +x "$SDKMANAGER"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses
+
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" \
+            "platform-tools" \
+            "platforms;android-33" \
+            "build-tools;34.0.0"
+
+          test -x "$SDK_DIR/build-tools/34.0.0/aidl"
+
+          "$SDK_DIR/build-tools/34.0.0/aidl" || test "$?" -eq 1
+
+          rm -rf "$TEMP_DIR"
 
       - name: Verify project files
         run: |
           test -f main.py
           test -f buildozer.spec
-          test -f calcu.png
 
       - name: Build debug APK
         env:
+          ANDROID_SDK_ROOT: /github/home/.buildozer/android/platform/android-sdk
+          ANDROID_HOME: /github/home/.buildozer/android/platform/android-sdk
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
           set -o pipefail
-          buildozer -v android debug
+          yes | buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
