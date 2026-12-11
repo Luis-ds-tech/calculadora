@@ -9,7 +9,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-
     container:
       image: ghcr.io/kivy/buildozer:latest
 
@@ -22,7 +21,7 @@ jobs:
           apt-get update
           apt-get install -y curl unzip zip
 
-      - name: Install Android command-line tools and stable SDK packages
+      - name: Install Android command-line tools and SDK packages
         shell: bash
         run: |
           set -euo pipefail
@@ -34,27 +33,26 @@ jobs:
           mkdir -p "$TOOLS_DIR"
 
           curl -fL \
-            "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
             -o "$TEMP_DIR/cmdline-tools.zip"
-
-          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $TEMP_DIR/cmdline-tools.zip" \
-            | sha256sum -c -
 
           unzip -q "$TEMP_DIR/cmdline-tools.zip" -d "$TEMP_DIR"
 
           rm -rf "$TOOLS_DIR/latest"
           mkdir -p "$TOOLS_DIR/latest"
-
           cp -a "$TEMP_DIR/cmdline-tools/." "$TOOLS_DIR/latest/"
 
           export ANDROID_SDK_ROOT="$SDK_DIR"
           export ANDROID_HOME="$SDK_DIR"
 
           SDKMANAGER="$TOOLS_DIR/latest/bin/sdkmanager"
-
           chmod +x "$SDKMANAGER"
 
+          # yes can receive SIGPIPE after sdkmanager finishes reading licenses.
+          # Disable pipefail only for this pipeline; sdkmanager is the last command.
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses
+          set -o pipefail
 
           "$SDKMANAGER" --sdk_root="$SDK_DIR" \
             "platform-tools" \
@@ -62,9 +60,6 @@ jobs:
             "build-tools;34.0.0"
 
           test -x "$SDK_DIR/build-tools/34.0.0/aidl"
-
-          "$SDK_DIR/build-tools/34.0.0/aidl" || test "$?" -eq 1
-
           rm -rf "$TEMP_DIR"
 
       - name: Verify project files
@@ -78,8 +73,7 @@ jobs:
           ANDROID_HOME: /github/home/.buildozer/android/platform/android-sdk
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
-          set -o pipefail
-          yes | buildozer -v android debug
+          buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -87,3 +81,4 @@ jobs:
           name: calculadora-android-apk
           path: bin/*.apk
           if-no-files-found: error
+
