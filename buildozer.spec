@@ -1,3 +1,4 @@
+
 [app]
 
 title = Calculadora
@@ -9,7 +10,7 @@ source.include_exts = py,png,jpg,jpeg,kv,atlas,ttf,json
 
 version = 0.1.0
 
-requirements = python3,kivy==2.3.0,kivymd==1.1.1
+requirements = python3==3.12.9,hostpython3==3.12.9,kivy==2.3.0,kivymd==1.1.1
 
 orientation = portrait
 fullscreen = 0
@@ -21,9 +22,10 @@ android.ndk_api = 21
 android.archs = arm64-v8a
 
 android.accept_sdk_license = True
-
-# Utilizar las herramientas instaladas por el workflow.
 android.skip_update = True
+
+p4a.fork = kivy
+p4a.branch = master
 
 [buildozer]
 
