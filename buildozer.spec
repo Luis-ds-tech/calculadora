@@ -9,7 +9,7 @@ source.include_exts = py,png,jpg,jpeg,kv,atlas,ttf,json
 
 version = 0.1.0
 
-requirements = python3==3.12.9,hostpython3==3.12.9,kivy==2.3.1,kivymd==1.1.1,pillow
+requirements = python3==3.10.5,hostpython3==3.12.9,kivy==2.3.0,kivymd==1.2.0,pillow
 
 orientation = portrait
 fullscreen = 0
