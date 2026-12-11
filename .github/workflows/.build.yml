@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
+
     container:
       image: ghcr.io/kivy/buildozer:latest
 
@@ -48,18 +49,27 @@ jobs:
           SDKMANAGER="$TOOLS_DIR/latest/bin/sdkmanager"
           chmod +x "$SDKMANAGER"
 
-          # yes can receive SIGPIPE after sdkmanager finishes reading licenses.
-          # Disable pipefail only for this pipeline; sdkmanager is the last command.
+          # Accept licenses. 'yes' may finish with SIGPIPE after sdkmanager exits,
+          # so pipefail is disabled only for this one pipeline.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses
           set -o pipefail
 
+          # Install the SDK packages required by buildozer.spec.
           "$SDKMANAGER" --sdk_root="$SDK_DIR" \
             "platform-tools" \
             "platforms;android-33" \
             "build-tools;34.0.0"
 
+          # Compatibility path: this Buildozer version looks for the old
+          # tools/bin/sdkmanager location, while Google ships it in
+          # cmdline-tools/latest/bin.
+          rm -rf "$SDK_DIR/tools"
+          ln -s "$TOOLS_DIR/latest" "$SDK_DIR/tools"
+
+          test -x "$SDK_DIR/tools/bin/sdkmanager"
           test -x "$SDK_DIR/build-tools/34.0.0/aidl"
+
           rm -rf "$TEMP_DIR"
 
       - name: Verify project files
@@ -81,4 +91,3 @@ jobs:
           name: calculadora-android-apk
           path: bin/*.apk
           if-no-files-found: error
-
