@@ -1,4 +1,4 @@
-"""Calculadora básica (+, -, ×, ÷) - Kivy 2.3.1 + KivyMD 1.2.0."""
+"""Calculadora básica (+, -, ×, ÷) con historial - Kivy 2.3.1 + KivyMD 1.2.0."""
 import ast
 import operator
 import re
@@ -9,7 +9,10 @@ from kivy.properties import StringProperty
 from kivy.utils import platform
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
-from kivymd.uix.button import MDRaisedButton
+from kivymd.uix.button import MDFlatButton, MDRaisedButton
+from kivymd.uix.dialog import MDDialog
+from kivymd.uix.list import MDList, OneLineListItem
+from kivymd.uix.scrollview import MDScrollView
 from kivymd.uix.screen import MDScreen
 
 # En el PC simulamos el tamaño de un celular; en Android no se toca.
@@ -24,7 +27,8 @@ OPERADORES_SEGUROS = {
 }
 SIMBOLO_A_OPERADOR = {"÷": "/", "×": "*", "-": "-", "+": "+"}
 OPS = "+-*/"
-MAX_LONGITUD = 30  # Límite de caracteres de la expresión
+MAX_LONGITUD = 30   # Límite de caracteres de la expresión
+MAX_HISTORIAL = 50  # Cantidad máxima de operaciones guardadas
 
 # Cada fila: (texto, tipo, peso de ancho)
 FILAS = [
@@ -47,8 +51,19 @@ KV = """
         # Zona de pantalla (arriba)
         MDBoxLayout:
             orientation: "vertical"
-            size_hint_y: 0.28
+            size_hint_y: 0.32
             padding: dp(8)
+
+            # Barra superior con el botón de historial
+            MDBoxLayout:
+                size_hint_y: None
+                height: dp(40)
+
+                Widget:
+
+                MDIconButton:
+                    icon: "history"
+                    on_release: root.mostrar_historial()
 
             MDLabel:
                 text: root.historial
@@ -114,6 +129,8 @@ class PantallaCalculadora(MDScreen):
         self.expresion = ""
         self._recien_calculado = False
         self._mensaje = ""
+        self.registro = []     # Lista de (operación, resultado)
+        self._dialogo = None
         self._construir_teclado()
 
     # ---------- Construcción del teclado ----------
@@ -153,6 +170,9 @@ class PantallaCalculadora(MDScreen):
             self._agregar_punto()
         else:
             self._agregar_digito(tecla)
+        self._refrescar()
+
+    def _refrescar(self):
         self.texto_pantalla = self._mensaje or a_visible(self.expresion) or "0"
 
     def _ultimo_numero(self) -> str:
@@ -224,9 +244,59 @@ class PantallaCalculadora(MDScreen):
             self._mensaje = "Error"
             self._limpiar()
             return
-        self.historial = a_visible(expr) + " ="
+        visible = a_visible(expr)
+        self.historial = visible + " ="
         self.expresion = valor
         self._recien_calculado = True
+        # Guardar en el historial (se descartan las más antiguas)
+        self.registro.append((visible, valor))
+        if len(self.registro) > MAX_HISTORIAL:
+            self.registro.pop(0)
+
+    # ---------- Historial ----------
+    def mostrar_historial(self):
+        lista = MDList()
+        if not self.registro:
+            lista.add_widget(OneLineListItem(text="Aún no hay operaciones"))
+        else:
+            # La más reciente primero
+            for operacion, resultado in reversed(self.registro):
+                lista.add_widget(
+                    OneLineListItem(
+                        text=f"{operacion} = {resultado}",
+                        on_release=lambda _item, r=resultado: self._usar_resultado(r),
+                    )
+                )
+
+        scroll = MDScrollView()
+        scroll.add_widget(lista)
+        contenido = MDBoxLayout(size_hint_y=None, height="300dp")
+        contenido.add_widget(scroll)
+
+        self._dialogo = MDDialog(
+            title="Historial",
+            type="custom",
+            content_cls=contenido,
+            buttons=[
+                MDFlatButton(text="BORRAR", on_release=self._borrar_historial),
+                MDFlatButton(text="CERRAR", on_release=lambda *_: self._dialogo.dismiss()),
+            ],
+        )
+        self._dialogo.open()
+
+    def _usar_resultado(self, resultado: str):
+        """Al tocar una operación del historial, su resultado vuelve a la pantalla."""
+        if self._dialogo:
+            self._dialogo.dismiss()
+        self._limpiar()
+        self._mensaje = ""
+        self.expresion = resultado
+        self._refrescar()
+
+    def _borrar_historial(self, *_args):
+        self.registro.clear()
+        if self._dialogo:
+            self._dialogo.dismiss()
 
 
 class CalculadoraApp(MDApp):
