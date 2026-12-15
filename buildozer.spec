@@ -23,6 +23,7 @@ android.ndk_api = 26
 android.archs = arm64-v8a
 
 android.accept_sdk_license = True
+android.skip_update = True
 
 p4a.fork = kivy
 p4a.branch = master
