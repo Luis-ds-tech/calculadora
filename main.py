@@ -1,221 +1,241 @@
+"""Calculadora básica (+, -, ×, ÷) - Kivy 2.3.1 + KivyMD 1.2.0."""
 import ast
 import operator
+import re
 
-from kivy.uix.gridlayout import GridLayout
+from kivy.core.window import Window
+from kivy.lang import Builder
+from kivy.properties import StringProperty
+from kivy.utils import platform
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
-from kivymd.uix.button import MDFlatButton, MDFillRoundFlatButton, MDRaisedButton
-from kivymd.uix.label import MDLabel
-from kivymd.uix.list import MDList, TwoLineListItem
+from kivymd.uix.button import MDRaisedButton
 from kivymd.uix.screen import MDScreen
-from kivymd.uix.scrollview import MDScrollView
 
+# En el PC simulamos el tamaño de un celular; en Android no se toca.
+if platform not in ("android", "ios"):
+    Window.size = (360, 640)
 
-OPERADORES = {
+OPERADORES_SEGUROS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
     ast.Div: operator.truediv,
-    ast.UAdd: operator.pos,
-    ast.USub: operator.neg,
 }
+SIMBOLO_A_OPERADOR = {"÷": "/", "×": "*", "-": "-", "+": "+"}
+OPS = "+-*/"
+MAX_LONGITUD = 30  # Límite de caracteres de la expresión
+
+# Cada fila: (texto, tipo, peso de ancho)
+FILAS = [
+    [("C", "accion", 2), ("DEL", "accion", 1), ("÷", "operador", 1)],
+    [("7", "numero", 1), ("8", "numero", 1), ("9", "numero", 1), ("×", "operador", 1)],
+    [("4", "numero", 1), ("5", "numero", 1), ("6", "numero", 1), ("-", "operador", 1)],
+    [("1", "numero", 1), ("2", "numero", 1), ("3", "numero", 1), ("+", "operador", 1)],
+    [("0", "numero", 2), (".", "numero", 1), ("=", "igual", 1)],
+]
+
+KV = """
+<PantallaCalculadora>:
+    md_bg_color: app.theme_cls.bg_normal
+
+    MDBoxLayout:
+        orientation: "vertical"
+        padding: dp(12)
+        spacing: dp(12)
+
+        # Zona de pantalla (arriba)
+        MDBoxLayout:
+            orientation: "vertical"
+            size_hint_y: 0.28
+            padding: dp(8)
+
+            MDLabel:
+                text: root.historial
+                halign: "right"
+                valign: "bottom"
+                theme_text_color: "Secondary"
+                font_style: "H6"
+
+            MDLabel:
+                text: root.texto_pantalla
+                halign: "right"
+                valign: "middle"
+                # Texto más pequeño si el número es largo
+                font_style: "H3" if len(root.texto_pantalla) < 10 else "H5"
+
+        # Zona del teclado (los botones se crean desde Python)
+        MDBoxLayout:
+            id: teclado
+            orientation: "vertical"
+            spacing: dp(8)
+"""
 
 
-def calcular_expresion(expr: str) -> str:
-    """Evalúa únicamente operaciones aritméticas básicas, sin usar eval()."""
-    if not expr.strip():
-        return "0"
+def evaluar(expresion: str):
+    """Evalúa una expresión aritmética sin usar eval()."""
 
-    nodo = ast.parse(expr, mode="eval").body
+    def _ev(nodo):
+        if isinstance(nodo, ast.Expression):
+            return _ev(nodo.body)
+        if isinstance(nodo, ast.Constant) and isinstance(nodo.value, (int, float)):
+            return nodo.value
+        if isinstance(nodo, ast.BinOp) and type(nodo.op) in OPERADORES_SEGUROS:
+            return OPERADORES_SEGUROS[type(nodo.op)](_ev(nodo.left), _ev(nodo.right))
+        if isinstance(nodo, ast.UnaryOp) and isinstance(nodo.op, (ast.USub, ast.UAdd)):
+            valor = _ev(nodo.operand)
+            return -valor if isinstance(nodo.op, ast.USub) else valor
+        raise ValueError("Expresión no permitida")
 
-    def evaluar(nodo_actual):
-        if (
-            isinstance(nodo_actual, ast.Constant)
-            and type(nodo_actual.value) in (int, float)
-        ):
-            return nodo_actual.value
+    return _ev(ast.parse(expresion, mode="eval"))
 
-        if isinstance(nodo_actual, ast.BinOp) and type(nodo_actual.op) in OPERADORES:
-            izquierda = evaluar(nodo_actual.left)
-            derecha = evaluar(nodo_actual.right)
 
-            if isinstance(nodo_actual.op, ast.Div) and derecha == 0:
-                raise ZeroDivisionError("División entre cero")
+def formatear(valor) -> str:
+    """Convierte el resultado a texto limpio (sin 0.30000000000000004)."""
+    if isinstance(valor, float) and (valor != valor or valor in (float("inf"), float("-inf"))):
+        raise ValueError("Resultado no válido")
+    valor = round(valor, 10)
+    if valor == int(valor) and abs(valor) < 1e15:
+        return str(int(valor))
+    return f"{valor:.10f}".rstrip("0").rstrip(".")
 
-            return OPERADORES[type(nodo_actual.op)](izquierda, derecha)
 
-        if isinstance(nodo_actual, ast.UnaryOp) and type(nodo_actual.op) in OPERADORES:
-            return OPERADORES[type(nodo_actual.op)](evaluar(nodo_actual.operand))
+def a_visible(expresion: str) -> str:
+    """Cambia * y / por × y ÷ para mostrarlos en pantalla."""
+    return expresion.replace("*", "×").replace("/", "÷")
 
-        raise ValueError("Expresión no válida")
 
-    resultado = evaluar(nodo)
+class PantallaCalculadora(MDScreen):
+    historial = StringProperty("")        # Ej.: "12+3 ="
+    texto_pantalla = StringProperty("0")  # Lo que se ve en grande
 
-    if isinstance(resultado, float):
-        if resultado.is_integer():
-            return str(int(resultado))
-        return str(round(resultado, 8))
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.expresion = ""
+        self._recien_calculado = False
+        self._mensaje = ""
+        self._construir_teclado()
 
-    return str(resultado)
+    # ---------- Construcción del teclado ----------
+    def _construir_teclado(self):
+        colores = {
+            "numero": (0.20, 0.20, 0.20, 1),
+            "operador": self.theme_cls.primary_color,
+            "accion": (0.75, 0.25, 0.25, 1),
+            "igual": (0.0, 0.60, 0.40, 1),
+        }
+        for fila in FILAS:
+            caja = MDBoxLayout(spacing="8dp")
+            for texto, tipo, peso in fila:
+                caja.add_widget(
+                    MDRaisedButton(
+                        text=texto,
+                        font_size="26sp",
+                        md_bg_color=colores[tipo],
+                        size_hint=(peso, 1),
+                        on_release=lambda _boton, t=texto: self.pulsar(t),
+                    )
+                )
+            self.ids.teclado.add_widget(caja)
+
+    # ---------- Entrada de teclas ----------
+    def pulsar(self, tecla: str):
+        self._mensaje = ""
+        if tecla == "C":
+            self._limpiar()
+        elif tecla == "DEL":
+            self._borrar_uno()
+        elif tecla == "=":
+            self._calcular()
+        elif tecla in SIMBOLO_A_OPERADOR:
+            self._agregar_operador(SIMBOLO_A_OPERADOR[tecla])
+        elif tecla == ".":
+            self._agregar_punto()
+        else:
+            self._agregar_digito(tecla)
+        self.texto_pantalla = self._mensaje or a_visible(self.expresion) or "0"
+
+    def _ultimo_numero(self) -> str:
+        return re.split(r"[+\-*/]", self.expresion)[-1]
+
+    def _iniciar_si_recien_calculado(self):
+        if self._recien_calculado:
+            self.expresion = ""
+            self.historial = ""
+            self._recien_calculado = False
+
+    def _agregar_digito(self, digito: str):
+        self._iniciar_si_recien_calculado()
+        if len(self.expresion) >= MAX_LONGITUD:
+            return
+        if self._ultimo_numero() == "0":  # Evita "007"
+            self.expresion = self.expresion[:-1]
+        self.expresion += digito
+
+    def _agregar_punto(self):
+        self._iniciar_si_recien_calculado()
+        if len(self.expresion) >= MAX_LONGITUD:
+            return
+        ultimo = self._ultimo_numero()
+        if "." in ultimo:
+            return
+        self.expresion += "0." if ultimo == "" else "."
+
+    def _agregar_operador(self, op: str):
+        if self._recien_calculado:  # Sigue operando con el resultado
+            self._recien_calculado = False
+            self.historial = ""
+        if self.expresion == "":
+            self.expresion = "-" if op == "-" else "0" + op
+            return
+        if self.expresion == "-":
+            return
+        if self.expresion[-1] in OPS:
+            self.expresion = self.expresion[:-1] + op  # Cambia el operador
+        elif len(self.expresion) < MAX_LONGITUD:
+            self.expresion += op
+
+    def _limpiar(self):
+        self.expresion = ""
+        self.historial = ""
+        self._recien_calculado = False
+
+    def _borrar_uno(self):
+        if self._recien_calculado:
+            self._limpiar()
+        else:
+            self.expresion = self.expresion[:-1]
+
+    def _calcular(self):
+        if self._recien_calculado:
+            return
+        expr = self.expresion
+        while expr and expr[-1] in OPS:  # Quita operador final ("5+" -> "5")
+            expr = expr[:-1]
+        if not expr:
+            return
+        try:
+            valor = formatear(evaluar(expr))
+        except ZeroDivisionError:
+            self._mensaje = "No se puede dividir entre 0"
+            self._limpiar()
+            return
+        except (ValueError, SyntaxError, OverflowError):
+            self._mensaje = "Error"
+            self._limpiar()
+            return
+        self.historial = a_visible(expr) + " ="
+        self.expresion = valor
+        self._recien_calculado = True
 
 
 class CalculadoraApp(MDApp):
     def build(self):
+        self.title = "Calculadora"
         self.theme_cls.theme_style = "Dark"
         self.theme_cls.primary_palette = "Teal"
-        self.historial = []
-        self.nuevo_numero = False
-
-        pantalla = MDScreen()
-        contenedor = MDBoxLayout(
-            orientation="vertical",
-            padding="16dp",
-            spacing="12dp",
-        )
-
-        cabecera_historial = MDBoxLayout(
-            orientation="horizontal",
-            size_hint_y=None,
-            height="40dp",
-        )
-
-        cabecera_historial.add_widget(
-            MDLabel(
-                text="Historial",
-                font_style="Subtitle1",
-                valign="center",
-            )
-        )
-
-        boton_limpiar = MDFlatButton(
-            text="Borrar historial",
-            on_release=self.limpiar_historial,
-        )
-        cabecera_historial.add_widget(boton_limpiar)
-        contenedor.add_widget(cabecera_historial)
-
-        scroll = MDScrollView(size_hint_y=0.22)
-        self.lista_historial = MDList()
-        scroll.add_widget(self.lista_historial)
-        contenedor.add_widget(scroll)
-
-        self.display = MDLabel(
-            text="0",
-            halign="right",
-            valign="bottom",
-            font_style="H3",
-            size_hint_y=0.25,
-        )
-        contenedor.add_widget(self.display)
-
-        grilla = GridLayout(
-            cols=4,
-            spacing="10dp",
-            size_hint_y=0.75,
-        )
-
-        botones = [
-            "AC", "DEL", "/", "*",
-            "7", "8", "9", "-",
-            "4", "5", "6", "+",
-            "1", "2", "3", "=",
-            "0", ".", "", "",
-        ]
-
-        for texto in botones:
-            if not texto:
-                grilla.add_widget(MDBoxLayout())
-                continue
-
-            if texto == "=":
-                boton = MDFillRoundFlatButton(
-                    text=texto,
-                    size_hint=(1, 1),
-                )
-            elif texto in ("AC", "DEL", "/", "*", "-", "+"):
-                boton = MDRaisedButton(
-                    text=texto,
-                    size_hint=(1, 1),
-                )
-            else:
-                boton = MDFlatButton(
-                    text=texto,
-                    size_hint=(1, 1),
-                )
-
-            boton.bind(on_release=self.al_pulsar_boton)
-            grilla.add_widget(boton)
-
-        contenedor.add_widget(grilla)
-        pantalla.add_widget(contenedor)
-        return pantalla
-
-    def agregar_al_historial(self, expresion: str, resultado: str):
-        self.historial.append((expresion, resultado))
-
-        item = TwoLineListItem(
-            text=f"= {resultado}",
-            secondary_text=expresion,
-        )
-        item.bind(
-            on_release=lambda instancia, valor=resultado: self.cargar_resultado(valor)
-        )
-        self.lista_historial.add_widget(item, index=0)
-
-    def cargar_resultado(self, valor: str):
-        self.display.text = valor
-        self.nuevo_numero = True
-
-    def limpiar_historial(self, *args):
-        self.historial.clear()
-        self.lista_historial.clear_widgets()
-
-    def al_pulsar_boton(self, instancia):
-        texto = instancia.text
-        actual = self.display.text
-
-        if texto == "AC":
-            self.display.text = "0"
-            self.nuevo_numero = False
-            return
-
-        if texto == "DEL":
-            if self.nuevo_numero or actual in ("Error", "Error: /0"):
-                self.display.text = "0"
-                self.nuevo_numero = False
-            else:
-                self.display.text = actual[:-1] if len(actual) > 1 else "0"
-            return
-
-        if texto == "=":
-            try:
-                resultado = calcular_expresion(actual)
-                if resultado != actual:
-                    self.agregar_al_historial(actual, resultado)
-                self.display.text = resultado
-            except ZeroDivisionError:
-                self.display.text = "Error: /0"
-            except (SyntaxError, ValueError, TypeError, OverflowError):
-                self.display.text = "Error"
-            self.nuevo_numero = True
-            return
-
-        es_operador = texto in ("+", "-", "*", "/")
-
-        if self.nuevo_numero and not es_operador:
-            self.display.text = "0." if texto == "." else texto
-            self.nuevo_numero = False
-            return
-
-        if actual in ("Error", "Error: /0"):
-            self.display.text = texto if not es_operador else "0" + texto
-            self.nuevo_numero = False
-            return
-
-        if actual == "0" and not es_operador and texto != ".":
-            self.display.text = texto
-        else:
-            self.display.text = actual + texto
+        Builder.load_string(KV)
+        return PantallaCalculadora()
 
 
 if __name__ == "__main__":
